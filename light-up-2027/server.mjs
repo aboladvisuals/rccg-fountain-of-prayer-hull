@@ -4,8 +4,8 @@ function html(body,extra='',script=''){return '<!doctype html><html lang="en"><h
 const participant=()=>html(`<main><header><div class="eyebrow">RCCG FOUNTAIN OF PRAYER · HULL</div><h1>Light Up <span>2027</span></h1><p>Choose a lantern and send your light into the new year.</p></header><div id="form"><div class="picker" role="group" aria-label="Choose a lantern colour">${Object.entries(PALETTE).map(([key,v])=>'<button class="choice" aria-pressed="'+(key==='gold')+'" data-color="'+key+'" style="--glow:'+v[0]+'"><span class="mini"></span><span class="name">'+key[0].toUpperCase()+key.slice(1)+'</span><span class="meaning">'+v[1]+'</span></button>').join('')}</div><button class="release" id="release">Release my lantern</button><div class="status" id="status" role="status"></div></div><div id="success" class="success" hidden><div class="mini" id="released"></div><h2>Your light is on its way!</h2><p>Look at the church screen.</p></div><div class="subtle">No names. No messages. Just light.</div></main>`,'',`
 const palette=${JSON.stringify(PALETTE)};let chosen='gold',busy=false;const form=document.getElementById('form'),success=document.getElementById('success'),release=document.getElementById('release'),status=document.getElementById('status');document.querySelectorAll('.choice').forEach(b=>b.onclick=()=>{chosen=b.dataset.color;document.querySelectorAll('.choice').forEach(x=>x.setAttribute('aria-pressed',String(x===b)))});
 function done(color){form.hidden=true;success.hidden=false;document.getElementById('released').style.setProperty('--glow',(palette[color]||palette.gold)[0])}
-try{const prev=localStorage.getItem('rccg-light-2027');if(prev&&palette[prev])done(prev)}catch{}
-release.onclick=async()=>{if(busy)return;busy=true;release.disabled=true;release.textContent='Releasing…';status.textContent='';try{const r=await fetch('/api/release',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({color:chosen})});if(!r.ok)throw Error(r.status===429?'The sky is full. Thank you!':'Could not release your light. Please try again.');await r.json();try{localStorage.setItem('rccg-light-2027',chosen)}catch{}done(chosen)}catch(e){status.textContent=e.message||'Connection lost. Try again.';release.disabled=false;release.textContent='Release my lantern';busy=false}};
+const storageKey='rccg-crossover-2027-live-browser';let browserId;try{browserId=localStorage.getItem(storageKey)}catch{}if(!browserId||!(/^[0-9a-f-]{36}$/i.test(browserId))){browserId=crypto.randomUUID();try{localStorage.setItem(storageKey,browserId)}catch{}}else{release.disabled=true;fetch('/api/status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({browserId})}).then(r=>{if(!r.ok)throw Error('status');return r.json()}).then(d=>{if(d.color&&palette[d.color])done(d.color)}).catch(()=>{}).finally(()=>{release.disabled=false})}
+release.onclick=async()=>{if(busy)return;busy=true;release.disabled=true;release.textContent='Releasing…';status.textContent='';try{const r=await fetch('/api/release',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({color:chosen,browserId})});if(!r.ok)throw Error(r.status===429?'The sky is full. Thank you!':r.status===410?'Tonight’s lantern release has closed.':'Could not release your light. Please try again.');const result=await r.json();done(result.color||chosen)}catch(e){status.textContent=e.message||'Connection lost. Try again.';release.disabled=false;release.textContent='Release my lantern';busy=false}};
 `);
 const screen=()=>html(`<canvas id="sky" aria-label="Live lantern sky"></canvas><div id="hud"><div class="eyebrow">RCCG FOUNTAIN OF PRAYER · HULL</div><h1>Light Up <span>2027</span></h1><p id="count">Waiting for lanterns…</p></div><div id="bottom">CHOOSE A COLOUR · RELEASE YOUR LIGHT</div><div id="operator"><button id="reveal">Form 2027</button><button id="fullscreen">Fullscreen</button><button id="hid">Hide controls</button></div><div id="network" role="status">Connecting…</div>`,`body{height:100dvh;overflow:hidden;background:#030713}canvas{display:block;width:100%;height:100%;position:absolute;inset:0}#hud{position:absolute;top:5%;width:100%;text-align:center;pointer-events:none}#hud .eyebrow{font-size:clamp(13px,1.3vw,22px)}#hud h1{font-size:clamp(42px,5.2vw,100px);margin:13px 0 12px}#hud p{font-size:clamp(16px,1.7vw,30px);color:#f2dbb1;margin:0}#bottom{position:absolute;bottom:5%;left:0;width:100%;text-align:center;color:#edcf96;font-weight:700;letter-spacing:.18em;font-size:clamp(11px,1.2vw,22px);pointer-events:none}#operator{position:absolute;bottom:12px;right:15px;display:flex;gap:7px;transition:opacity .2s}#operator button{background:#172139eb;color:#ecd6a9;border:1px solid #ffffff33;border-radius:7px;padding:9px;font-size:12px}#operator.hide{opacity:0;pointer-events:none}#network{position:absolute;left:15px;bottom:12px;font-size:11px;color:#c1cfdd;background:#050913db;border-radius:6px;padding:6px 10px}#network:empty{display:none}`,`
 const palette=${JSON.stringify(PALETTE)},can=document.getElementById('sky'),ctx=can.getContext('2d');let W,H,scale,events=[],lanterns=[],last=0,formed=false,targets=[],time=0,lastTick=0,attempt=false,hideTimer;const demo=new URLSearchParams(location.search).has('demo');
@@ -26,30 +26,35 @@ document.getElementById('reveal').onclick=reveal;document.getElementById('fullsc
 const json=(data,status=200)=>new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const page=(s)=>new Response(s,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const worker = {async fetch(request,env){
- const u=new URL(request.url),path=u.pathname;
+ const u=new URL(request.url),path=u.pathname.toLowerCase();
  try{
  if(request.method==='GET'&&(path==='/'||path==='/join'))return page(participant());
  if(request.method==='GET'&&path==='/screen')return page(screen());
- if(request.method==='GET'&&path==='/api/events'){let after=Number(u.searchParams.get('after')||0);if(!Number.isSafeInteger(after)||after<0)return json({error:'Bad cursor'},400);const r=await env.DB.prepare('SELECT id,color FROM lanterns WHERE id > ? ORDER BY id LIMIT 500').bind(after).all();return json({events:r.results||[]})}
- if(request.method==='POST'&&path==='/api/release'){if(request.headers.get('content-length')&&Number(request.headers.get('content-length'))>512)return json({error:'Invalid request'},400);let payload=await request.json().catch(()=>null);if(!payload||typeof payload.color!=='string'||!Object.hasOwn(PALETTE,payload.color))return json({error:'Invalid colour'},400);const r=await env.DB.prepare('INSERT INTO lanterns(color) SELECT ? WHERE (SELECT COUNT(*) FROM lanterns) < 500').bind(payload.color).run();if(!r.meta?.changes)return json({error:'Sky full'},429);return json({ok:true},201)}
+ if(request.method==='GET'&&path==='/api/events'){let after=Number(u.searchParams.get('after')||0);if(!Number.isSafeInteger(after)||after<0)return json({error:'Bad cursor'},400);const events=await database('crossover_2027_lanterns?select=id,color&id=gt.'+after+'&order=id.asc&limit=500');return json({events})}
+ if(request.method==='POST'&&(path==='/api/release'||path==='/api/status')){
+  let payload=await request.json().catch(()=>null);
+  if(!payload||typeof payload.browserId!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(payload.browserId))return json({error:'Invalid browser token'},400);
+  if(path==='/api/status'){const rows=await database('crossover_2027_lanterns?select=color&browser_id=eq.'+payload.browserId+'&limit=1');return json({color:rows[0]?.color||null})}
+  if(typeof payload.color!=='string'||!Object.hasOwn(PALETTE,payload.color))return json({error:'Invalid colour'},400);
+  const result=await database('rpc/crossover_2027_release',{method:'POST',body:JSON.stringify({p_browser:payload.browserId,p_color:payload.color})});
+  if(result.status==='full')return json({error:'Sky full'},429);
+  if(result.status==='closed')return json({error:'Event closed'},410);
+  if(result.status!=='released'&&result.status!=='already')throw Error('Unexpected database response');
+  return json({ok:true,color:result.color,already:result.status==='already'},result.status==='already'?200:201)
+ }
  return json({error:'Not found'},404);
  }catch(e){console.error('Lantern service invocation failed',e?.message);return json({error:'Temporarily unavailable'},503)}
 }};
 
 
 import { createServer } from 'node:http';
-import { readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
-const file=process.env.LANTERN_DATA_PATH || join(tmpdir(),'rccg-light-up-2027.json');
-let events=[];
-try{const loaded=JSON.parse(readFileSync(file,'utf8'));if(Array.isArray(loaded))events=loaded.filter(e=>Number.isSafeInteger(e.id)&&Object.hasOwn(PALETTE,e.color))}catch(e){if(e.code!=='ENOENT')console.error('Lantern storage recovery:',e.message)}
-let highest=events.reduce((v,e)=>Math.max(v,e.id),0);
-function append(color){if(events.length>=500)return false;const entry={id:highest+1,color};const next=[...events,entry];writeFileSync(file+'.tmp',JSON.stringify(next));renameSync(file+'.tmp',file);events=next;highest=entry.id;return true}
-const env={DB:{prepare(sql){return {bind(value){return {
-all:async()=>({results:events.filter(e=>e.id>value).slice(0,500)}),
-run:async()=>({meta:{changes:append(value)?1:0}})
-}}}}}};
+const dbUrl=process.env.SUPABASE_URL,dbKey=process.env.SUPABASE_PUBLISHABLE_KEY,dbSecret=process.env.LANTERN_STORAGE_KEY;
+if(!dbUrl||!dbKey||!dbSecret)throw Error('Missing lantern database configuration');
+async function database(path,options={}){
+ const result=await fetch(dbUrl+'/rest/v1/'+path,{...options,headers:{apikey:dbKey,'x-rccg-storage-key':dbSecret,'Content-Type':'application/json',...options.headers},signal:AbortSignal.timeout(10000)});
+ if(!result.ok)throw Error('Database request failed: '+result.status);
+ return result.json()
+}
 const server=createServer(async(req,res)=>{
  try{
   if(req.url==='/healthz'){res.writeHead(200,{'Content-Type':'text/plain'});res.end('ok');return}
@@ -57,7 +62,7 @@ const server=createServer(async(req,res)=>{
   for await(const chunk of req){size+=chunk.length;if(size>1024){res.writeHead(413);res.end('Request too large');return}chunks.push(chunk)}
   const isBody=!['GET','HEAD'].includes(req.method);
   const r=new Request('http://localhost'+req.url,{method:req.method,headers:req.headers,...(isBody&&{body:Buffer.concat(chunks)})});
-  const out=await worker.fetch(r,env);res.writeHead(out.status,Object.fromEntries(out.headers));res.end(Buffer.from(await out.arrayBuffer()))
+  const out=await worker.fetch(r);res.writeHead(out.status,Object.fromEntries(out.headers));res.end(Buffer.from(await out.arrayBuffer()))
  }catch(e){console.error('Request failed:',e.message);if(!res.headersSent)res.writeHead(500);res.end('Temporarily unavailable')}
 });
 server.listen(Number(process.env.PORT||10000),'0.0.0.0',()=>console.log('Light Up 2027 ready'));
